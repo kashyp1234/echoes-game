@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Echoes of the Past - Fixed Victory Detection</title>
+    <style>
+        * { user-select: none; -webkit-tap-highlight-color: transparent; }
+        body {
+            background: linear-gradient(145deg, #0a0f1e 0%, #0c1222 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI', 'Courier New', monospace;
+            margin: 0;
+            padding: 20px;
+        }
+        .game-container {
+            background: #03060cbb;
+            backdrop-filter: blur(2px);
+            border-radius: 48px;
+            padding: 20px;
+            box-shadow: 0 20px 35px rgba(0,0,0,0.5);
+            border: 1px solid #2e3a5e;
+        }
+        canvas { display: block; margin: 0 auto; border-radius: 24px; box-shadow: 0 0 0 3px #1e2a3a; cursor: pointer; }
+        .info-panel {
+            margin-top: 20px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+            background: #0b111fcc;
+            backdrop-filter: blur(8px);
+            padding: 12px 24px;
+            border-radius: 60px;
+            border: 1px solid #2c3f5f;
+        }
+        .stats { display: flex; gap: 28px; font-weight: bold; }
+        .stat {
+            background: #010a1a;
+            padding: 6px 18px;
+            border-radius: 32px;
+            color: #b9e6ff;
+            font-family: monospace;
+            font-size: 1.3rem;
+            box-shadow: inset 0 1px 3px #00000044, 0 2px 3px #00a6ff22;
+        }
+        .stat span { color: #f5c542; font-weight: bold; font-size: 1.6rem; margin-right: 8px; }
+        button {
+            background: #1f2c44;
+            border: none;
+            color: white;
+            font-family: inherit;
+            font-weight: bold;
+            padding: 8px 20px;
+            border-radius: 40px;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            box-shadow: 0 3px 0 #0a0f1a;
+        }
+        button:hover { background: #2f4170; transform: translateY(-2px); }
+        button:active { transform: translateY(2px); }
+        .instruction {
+            background: #000000aa;
+            border-radius: 28px;
+            padding: 5px 16px;
+            font-size: 0.8rem;
+            color: #aad0ff;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .instruction kbd {
+            background: #1e2a2f;
+            padding: 4px 10px;
+            border-radius: 30px;
+            color: #ffd966;
+        }
+        .win-message {
+            background: #f0b27acc;
+            color: #1a2a1f;
+            padding: 5px 15px;
+            border-radius: 40px;
+            font-weight: bold;
+            animation: pulse 1s infinite;
+        }
+        @keyframes pulse {
+            0% { text-shadow: 0 0 0 #ffffaa; }
+            100% { text-shadow: 0 0 6px #fdffb9; }
+        }
+        .status-message {
+            background: #000000aa;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 0.75rem;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+<div>
+    <div class="game-container">
+        <canvas id="gameCanvas" width="720" height="720"></canvas>
+        <div class="info-panel">
+            <div class="stats">
+                <div class="stat"><span>🌀</span> LOOP <span id="loopCount">0</span></div>
+                <div class="stat"><span>⏱️</span> <span id="timerDisplay">0.0</span>s</div>
+                <div class="stat"><span>👻</span> ECHOES: <span id="echoCount">0</span></div>
+                <div class="stat"><span>💎</span> CRYSTALS: <span id="crystalCount">0</span>/3</div>
+            </div>
+            <button id="resetBtn">⟳ RESET TIMELINE</button>
+            <div class="instruction">
+                <kbd>←↑↓→</kbd> <kbd>WASD</kbd> &nbsp;|&nbsp; <kbd>R</kbd> reset &nbsp;|&nbsp;
+                <span style="color:#ffbc6e;">★ BOTH plates (⚡+🌀) pressed at SAME time = gate opens</span>
+            </div>
+        </div>
+        <div id="winBanner" style="text-align:center; margin-top:12px; font-weight:bold; min-height:40px;"></div>
+        <div id="debugStatus" class="status-message" style="text-align:center; margin-top:8px; color:#aaffdd;"></div>
+    </div>
+</div>
+
+<script>
+    (function(){
+        const CELL_SIZE = 48;
+        const GRID_W = 15;
+        const GRID_H = 15;
+        const FPS = 30;
+        const BASE_LOOP_DURATION = 12;
+        let LOOP_DURATION = BASE_LOOP_DURATION;
+        let MAX_FRAMES = LOOP_DURATION * FPS;
+        
+        const rawMap = [
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,0,0,0,0,0,1,0,0,0,0,0,0,0,1],
+            [1,0,1,1,1,0,1,0,1,1,1,0,0,0,1],
+            [1,0,1,2,0,0,0,0,0,0,1,0,0,5,1],
+            [1,0,1,1,1,0,1,0,1,0,1,0,0,0,1],
+            [1,0,0,0,0,0,1,0,1,0,0,0,0,0,1],
+            [1,1,1,0,1,1,1,0,1,1,1,0,1,1,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,5,1],
+            [1,0,1,1,1,0,1,1,1,0,1,0,1,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,1,0,1,0,1,0,1,0,1,0,1,0,1],
+            [1,0,0,0,3,0,0,0,0,0,0,0,5,0,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,0,1,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+        ];
+
+        const plateAPos = { x: 3, y: 3 };
+        const plateBPos = { x: 4, y: 11 };
+        const gatePos = { x: 13, y: 12 };
+        const startPos = { x: 1, y: 1 };
+        const goalPos = { x: 13, y: 13 };
+
+        const crystalPositions = [{ x: 13, y: 3 }, { x: 13, y: 7 }, { x: 12, y: 11 }];
+        let crystalsCollected = 0;
+        let crystalsRemaining = [...crystalPositions];
+        let levelGrid = rawMap.map(row => [...row]);
+
+        let gameActive = true;
+        let victory = false;
+        let currentFrame = 0;
+        let loopCounter = 0;
+        let ghosts = [];
+        let currentRecording = new Array(MAX_FRAMES);
+        let player = { x: startPos.x, y: startPos.y };
+        let intervalId = null;
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const loopSpan = document.getElementById('loopCount');
+        const timerSpan = document.getElementById('timerDisplay');
+        const echoSpan = document.getElementById('echoCount');
+        const crystalSpan = document.getElementById('crystalCount');
+        const resetBtn = document.getElementById('resetBtn');
+        const winBanner = document.getElementById('winBanner');
+        const debugStatus = document.getElementById('debugStatus');
+
+        function updateUI() {
+            loopSpan.innerText = loopCounter;
+            const remainingSeconds = (MAX_FRAMES - currentFrame) / FPS;
+            timerSpan.innerText = remainingSeconds.toFixed(1);
+            echoSpan.innerText = ghosts.length;
+            crystalSpan.innerText = `${crystalsCollected}/3`;
+        }
+
+        function addTime(seconds) {
+            if(victory) return;
+            let newDuration = LOOP_DURATION + seconds;
+            if(newDuration > 18) newDuration = 18;
+            if(newDuration === LOOP_DURATION) return;
+            LOOP_DURATION = newDuration;
+            const newMaxFrames = LOOP_DURATION * FPS;
+            if(newMaxFrames > MAX_FRAMES) {
+                const oldMax = MAX_FRAMES;
+                MAX_FRAMES = newMaxFrames;
+                currentRecording.length = MAX_FRAMES;
+                for(let i=oldMax; i<MAX_FRAMES; i++) currentRecording[i] = undefined;
+                for(let g of ghosts) {
+                    let newFrames = new Array(MAX_FRAMES);
+                    for(let i=0; i<oldMax; i++) newFrames[i] = g.frames[i];
+                    for(let i=oldMax; i<MAX_FRAMES; i++) newFrames[i] = { x: startPos.x, y: startPos.y };
+                    g.frames = newFrames;
+                }
+                winBanner.innerHTML = `<span style="background:#2c5a2caa; padding:2px 12px; border-radius:20px;">+${seconds}s added!</span>`;
+                setTimeout(() => { if(!victory) winBanner.innerHTML = ''; }, 1500);
+            }
+            updateUI();
+        }
+
+        function isWalkable(col, row, gateOpenFlag) {
+            if(col<0 || row<0 || col>=GRID_W || row>=GRID_H) return false;
+            let tile = levelGrid[row][col];
+            if(tile === 1) return false;
+            if(tile === 4) return true; // goal always walkable
+            if(col === gatePos.x && row === gatePos.y) return gateOpenFlag;
+            return true;
+        }
+
+        function areBothPlatesOccupiedNow() {
+            let plateA = false, plateB = false;
+            if(player.x === plateAPos.x && player.y === plateAPos.y) plateA = true;
+            if(player.x === plateBPos.x && player.y === plateBPos.y) plateB = true;
+            for(let g of ghosts) {
+                let p = g.frames[currentFrame];
+                if(p) {
+                    if(p.x === plateAPos.x && p.y === plateAPos.y) plateA = true;
+                    if(p.x === plateBPos.x && p.y === plateBPos.y) plateB = true;
+                }
+                if(plateA && plateB) break;
+            }
+            return plateA && plateB;
+        }
+
+        // Win check function (also called after move and each tick)
+        function checkVictory() {
+            if(victory) return true;
+            const gateOpen = areBothPlatesOccupiedNow();
+            const onGoal = (player.x === goalPos.x && player.y === goalPos.y);
+            if(onGoal && gateOpen) {
+                victory = true;
+                gameActive = false;
+                winBanner.innerHTML = '<span class="win-message">✨ VICTORY! Both plates pressed! ✨</span>';
+                if(intervalId) clearInterval(intervalId);
+                drawGame();
+                return true;
+            } else if(onGoal && !gateOpen) {
+                debugStatus.innerText = "⚠️ You're on the ★, but the gate is closed! Press both plates (use echoes)";
+                setTimeout(() => { if(!victory) debugStatus.innerText = ""; }, 2000);
+            }
+            return false;
+        }
+
+        let lastMoveFrame = 0;
+        function attemptMove(dx, dy) {
+            if(!gameActive || victory) return false;
+            const gateOpen = areBothPlatesOccupiedNow();
+            const newX = player.x + dx;
+            const newY = player.y + dy;
+            if(isWalkable(newX, newY, gateOpen)) {
+                // Crystal collection
+                if(levelGrid[newY] && levelGrid[newY][newX] === 5) {
+                    let idx = crystalsRemaining.findIndex(c => c.x === newX && c.y === newY);
+                    if(idx !== -1) {
+                        crystalsRemaining.splice(idx,1);
+                        crystalsCollected++;
+                        levelGrid[newY][newX] = 0;
+                        updateUI();
+                        addTime(2);
+                    }
+                }
+                player.x = newX;
+                player.y = newY;
+                recordCurrentFrame();
+                drawGame();
+                checkVictory(); // immediate win check after move
+                return true;
+            }
+            return false;
+        }
+
+        function handleMoveKey(dx,dy) {
+            if(!gameActive || victory) return;
+            if(lastMoveFrame === currentFrame) return;
+            lastMoveFrame = currentFrame;
+            attemptMove(dx,dy);
+        }
+
+        function onKeyDown(e) {
+            let key = e.key;
+            let dx=0,dy=0;
+            if(key==='ArrowUp'||key==='w') dy=-1;
+            else if(key==='ArrowDown'||key==='s') dy=1;
+            else if(key==='ArrowLeft'||key==='a') dx=-1;
+            else if(key==='ArrowRight'||key==='d') dx=1;
+            else if(key==='r'||key==='R') { e.preventDefault(); fullReset(); return; }
+            if(dx!==0||dy!==0) { e.preventDefault(); handleMoveKey(dx,dy); }
+        }
+        function onKeyUp(e) {
+            if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','s','a','d'].includes(e.key)) e.preventDefault();
+        }
+
+        function recordCurrentFrame() {
+            if(currentFrame>=0 && currentFrame<MAX_FRAMES && !victory)
+                currentRecording[currentFrame] = { x: player.x, y: player.y };
+        }
+
+        function finalizeLoop() {
+            if(victory) return;
+            let newFrames = new Array(MAX_FRAMES);
+            for(let i=0;i<MAX_FRAMES;i++)
+                newFrames[i] = currentRecording[i] ? {...currentRecording[i]} : { x: startPos.x, y: startPos.y };
+            ghosts.push({ frames: newFrames });
+            loopCounter++;
+            player = { x: startPos.x, y: startPos.y };
+            currentRecording = new Array(MAX_FRAMES);
+            currentFrame = 0;
+            updateUI();
+            drawGame();
+        }
+
+        function gameTick() {
+            if(victory) { drawGame(); return; }
+            recordCurrentFrame();
+            drawGame();
+            currentFrame++;
+            if(currentFrame>=MAX_FRAMES) {
+                finalizeLoop();
+                if(!victory && gameActive) recordCurrentFrame();
+            }
+            updateUI();
+            // Also check victory each tick (in case player on goal from previous frame)
+            checkVictory();
+        }
+
+        function fullReset() {
+            if(intervalId) clearInterval(intervalId);
+            gameActive = true;
+            victory = false;
+            loopCounter = 0;
+            ghosts = [];
+            currentFrame = 0;
+            player = { x: startPos.x, y: startPos.y };
+            LOOP_DURATION = BASE_LOOP_DURATION;
+            MAX_FRAMES = LOOP_DURATION * FPS;
+            currentRecording = new Array(MAX_FRAMES);
+            crystalsCollected = 0;
+            crystalsRemaining = [...crystalPositions];
+            levelGrid = rawMap.map(row => [...row]);
+            winBanner.innerHTML = "";
+            debugStatus.innerText = "";
+            updateUI();
+            drawGame();
+            startLoopInterval();
+        }
+
+        function startLoopInterval() {
+            if(intervalId) clearInterval(intervalId);
+            intervalId = setInterval(gameTick, 1000/FPS);
+        }
+
+        function drawGame() {
+            if(!ctx) return;
+            ctx.clearRect(0,0,canvas.width,canvas.height);
+            const gateOpen = areBothPlatesOccupiedNow();
+            for(let row=0;row<GRID_H;row++){
+                for(let col=0;col<GRID_W;col++){
+                    let x=col*CELL_SIZE, y=row*CELL_SIZE;
+                    let tile=levelGrid[row][col];
+                    if(tile===1){
+                        ctx.fillStyle="#151e2c";
+                        ctx.fillRect(x,y,CELL_SIZE-1,CELL_SIZE-1);
+                        ctx.fillStyle="#1f2b3e";
+                        ctx.fillRect(x+2,y+2,CELL_SIZE-5,CELL_SIZE-5);
+                        continue;
+                    }
+                    let grad=ctx.createLinearGradient(x,y,x+CELL_SIZE,y+CELL_SIZE);
+                    grad.addColorStop(0,'#1a2335');
+                    grad.addColorStop(1,'#0f1626');
+                    ctx.fillStyle=grad;
+                    ctx.fillRect(x,y,CELL_SIZE-1,CELL_SIZE-1);
+                    ctx.fillStyle="#2a3650";
+                    ctx.fillRect(x+1,y+1,CELL_SIZE-3,CELL_SIZE-3);
+                    ctx.strokeStyle="#2e405e";
+                    ctx.strokeRect(x+2,y+2,CELL_SIZE-5,CELL_SIZE-5);
+                    
+                    let isPlateA=(col===plateAPos.x&&row===plateAPos.y);
+                    let isPlateB=(col===plateBPos.x&&row===plateBPos.y);
+                    let isGate=(col===gatePos.x&&row===gatePos.y);
+                    let isGoal=(col===goalPos.x&&row===goalPos.y);
+                    let isCrystal=(tile===5);
+                    
+                    if(isPlateA){
+                        ctx.fillStyle="#d67a3acc";
+                        ctx.beginPath();
+                        ctx.arc(x+CELL_SIZE/2,y+CELL_SIZE/2,12,0,Math.PI*2);
+                        ctx.fill();
+                        ctx.fillStyle="#ffb347";
+                        ctx.font=`bold ${CELL_SIZE*0.4}px monospace`;
+                        ctx.fillText("⚡",x+CELL_SIZE*0.35,y+CELL_SIZE*0.7);
+                    }
+                    if(isPlateB){
+                        ctx.fillStyle="#3a86ffcc";
+                        ctx.beginPath();
+                        ctx.arc(x+CELL_SIZE/2,y+CELL_SIZE/2,12,0,Math.PI*2);
+                        ctx.fill();
+                        ctx.fillStyle="#aaf0ff";
+                        ctx.font=`bold ${CELL_SIZE*0.4}px monospace`;
+                        ctx.fillText("🌀",x+CELL_SIZE*0.35,y+CELL_SIZE*0.7);
+                    }
+                    if(isCrystal){
+                        ctx.fillStyle="#ffdd88aa";
+                        ctx.fillRect(x+12,y+12,CELL_SIZE-24,CELL_SIZE-24);
+                        ctx.fillStyle="#f0f0c0";
+                        ctx.font=`${CELL_SIZE*0.4}px monospace`;
+                        ctx.fillText("💎",x+CELL_SIZE*0.3,y+CELL_SIZE*0.7);
+                    }
+                    if(isGate){
+                        if(gateOpen){
+                            ctx.fillStyle="#74cf9faa";
+                            ctx.fillRect(x+4,y+4,CELL_SIZE-9,CELL_SIZE-9);
+                            ctx.fillStyle="#c6ffa4";
+                            ctx.font=`bold ${CELL_SIZE*0.45}px monospace`;
+                            ctx.fillText("O",x+CELL_SIZE*0.4,y+CELL_SIZE*0.7);
+                            ctx.font=`10px monospace`;
+                            ctx.fillStyle="#d4ffb0";
+                            ctx.fillText("GATE OPEN",x+CELL_SIZE*0.05,y+CELL_SIZE-8);
+                        } else {
+                            ctx.fillStyle="#7a1f1fcc";
+                            ctx.fillRect(x+4,y+4,CELL_SIZE-9,CELL_SIZE-9);
+                            ctx.fillStyle="#ffaa66";
+                            ctx.font=`bold ${CELL_SIZE*0.45}px monospace`;
+                            ctx.fillText("X",x+CELL_SIZE*0.42,y+CELL_SIZE*0.68);
+                            ctx.font=`9px monospace`;
+                            ctx.fillStyle="#ff8866";
+                            ctx.fillText("locked",x+CELL_SIZE*0.15,y+CELL_SIZE-6);
+                        }
+                    }
+                    if(isGoal && !isGate){
+                        ctx.fillStyle="#f5cb5cdd";
+                        ctx.fillRect(x+8,y+8,CELL_SIZE-17,CELL_SIZE-17);
+                        ctx.fillStyle="#2b2b2b";
+                        ctx.font=`bold ${CELL_SIZE*0.3}px monospace`;
+                        ctx.fillText("★",x+CELL_SIZE*0.35,y+CELL_SIZE*0.7);
+                    }
+                }
+            }
+            // ghosts
+            for(let gIdx=0;gIdx<ghosts.length;gIdx++){
+                let gp = ghosts[gIdx].frames[currentFrame];
+                if(gp){
+                    let gx=gp.x*CELL_SIZE, gy=gp.y*CELL_SIZE;
+                    let alpha=Math.max(0.25,0.7-gIdx*0.08);
+                    ctx.globalAlpha=alpha;
+                    ctx.shadowBlur=12;
+                    ctx.shadowColor="#7df9ff";
+                    ctx.fillStyle="#8db6e3";
+                    ctx.beginPath();
+                    ctx.ellipse(gx+CELL_SIZE/2,gy+CELL_SIZE/2-2,12,16,0,0,Math.PI*2);
+                    ctx.fill();
+                    ctx.fillStyle="#c5e2ff";
+                    ctx.font=`bold ${CELL_SIZE*0.45}px monospace`;
+                    ctx.fillText("👻",gx+CELL_SIZE*0.28,gy+CELL_SIZE*0.7);
+                    ctx.globalAlpha=1;
+                    ctx.shadowBlur=0;
+                }
+            }
+            // plate press glow
+            let plateAPressed = (player.x===plateAPos.x&&player.y===plateAPos.y) || ghosts.some(g=>{let p=g.frames[currentFrame]; return p&&p.x===plateAPos.x&&p.y===plateAPos.y;});
+            let plateBPressed = (player.x===plateBPos.x&&player.y===plateBPos.y) || ghosts.some(g=>{let p=g.frames[currentFrame]; return p&&p.x===plateBPos.x&&p.y===plateBPos.y;});
+            if(plateAPressed){
+                ctx.fillStyle="#ffb34788";
+                ctx.beginPath();
+                ctx.arc(plateAPos.x*CELL_SIZE+CELL_SIZE/2, plateAPos.y*CELL_SIZE+CELL_SIZE/2, 20, 0, Math.PI*2);
+                ctx.fill();
+            }
+            if(plateBPressed){
+                ctx.fillStyle="#42a5f588";
+                ctx.beginPath();
+                ctx.arc(plateBPos.x*CELL_SIZE+CELL_SIZE/2, plateBPos.y*CELL_SIZE+CELL_SIZE/2, 20, 0, Math.PI*2);
+                ctx.fill();
+            }
+            // player
+            let px=player.x*CELL_SIZE, py=player.y*CELL_SIZE;
+            ctx.shadowBlur=8;
+            ctx.shadowColor="#f0b27a";
+            ctx.fillStyle="#f2c94c";
+            ctx.beginPath();
+            ctx.ellipse(px+CELL_SIZE/2,py+CELL_SIZE/2-4,13,17,0,0,Math.PI*2);
+            ctx.fill();
+            ctx.fillStyle="#2c1e0f";
+            ctx.arc(px+CELL_SIZE*0.35,py+CELL_SIZE*0.4,4,0,Math.PI*2);
+            ctx.fill();
+            ctx.arc(px+CELL_SIZE*0.65,py+CELL_SIZE*0.4,4,0,Math.PI*2);
+            ctx.fill();
+            ctx.fillStyle="#f5b042";
+            ctx.font=`${CELL_SIZE*0.5}px monospace`;
+            ctx.fillText("◈",px+CELL_SIZE*0.4,py+CELL_SIZE*0.75);
+            ctx.fillStyle="#fff5cf";
+            ctx.font=`bold ${CELL_SIZE*0.34}px monospace`;
+            ctx.fillText("PRIME",px+CELL_SIZE*0.2,py+CELL_SIZE-6);
+            ctx.shadowBlur=0;
+            // timer bar
+            let progress=currentFrame/MAX_FRAMES;
+            ctx.fillStyle="#758aaacc";
+            ctx.fillRect(10,canvas.height-20,canvas.width-20,8);
+            ctx.fillStyle="#ffd966";
+            ctx.fillRect(10,canvas.height-20,(canvas.width-20)*progress,8);
+            ctx.fillStyle="#e6e6fa";
+            ctx.font="10px monospace";
+            ctx.fillText("TIME LOOP",12,canvas.height-24);
+            // live gate status text
+            ctx.font="12px monospace";
+            ctx.fillStyle=gateOpen?"#aaffaa":"#ffaaaa";
+            ctx.fillText(`Gate: ${gateOpen ? "OPEN" : "CLOSED"}`, canvas.width-100, 25);
+            if(victory){
+                ctx.font="bold 28px monospace";
+                ctx.fillStyle="#fee3b8";
+                ctx.fillText("✦ MOMENT SECURED ✦",canvas.width/2-150,50);
+            }
+        }
+        
+        window.addEventListener('keydown', onKeyDown);
+        window.addEventListener('keyup', onKeyUp);
+        resetBtn.addEventListener('click', fullReset);
+        fullReset();
+    })();
+</script>
+</body>
+</html>
